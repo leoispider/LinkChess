@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useForm } from "react-hook-form";
+import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 
@@ -21,6 +21,7 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   Form,
@@ -35,7 +36,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { getProfileFlairAction } from "@/app/actions";
-import { Loader2, Crown, Swords, LogIn } from "lucide-react";
+import { Loader2, Crown, Swords, LogIn, Settings } from "lucide-react";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { boardThemes } from "@/lib/board-themes";
 
 const profileFormSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters.").max(20),
@@ -44,20 +49,32 @@ const profileFormSchema = z.object({
 
 type UserProfile = z.infer<typeof profileFormSchema> & { flair: string };
 
+const createGameFormSchema = z.object({
+  timeWhite: z.coerce.number().int().min(1, "Time must be at least 1 minute."),
+  timeBlack: z.coerce.number().int().min(1, "Time must be at least 1 minute."),
+  boardTheme: z.string(),
+});
+
 export function HomePage() {
   const router = useRouter();
   const { toast } = useToast();
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [joinCode, setJoinCode] = useState("");
 
-  const form = useForm<z.infer<typeof profileFormSchema>>({
+  const profileForm = useForm<z.infer<typeof profileFormSchema>>({
     resolver: zodResolver(profileFormSchema),
+    defaultValues: { username: "", description: "" },
+  });
+
+  const createGameForm = useForm<z.infer<typeof createGameFormSchema>>({
+    resolver: zodResolver(createGameFormSchema),
     defaultValues: {
-      username: "",
-      description: "",
-    },
+      timeWhite: 5,
+      timeBlack: 5,
+      boardTheme: 'default'
+    }
   });
 
   useEffect(() => {
@@ -66,18 +83,20 @@ export function HomePage() {
       if (storedUser) {
         setUser(JSON.parse(storedUser));
       } else {
-        setIsModalOpen(true);
+        setIsProfileModalOpen(true);
       }
     } catch (error) {
       console.error("Could not access localStorage:", error);
-      setIsModalOpen(true);
+      setIsProfileModalOpen(true);
     }
     setIsLoading(false);
   }, []);
 
-  const handleCreateGame = () => {
+  const handleCreateGame = (values: z.infer<typeof createGameFormSchema>) => {
     const roomId = crypto.randomUUID();
-    router.push(`/room/${roomId}`);
+    const timeWInSeconds = values.timeWhite * 60;
+    const timeBInSeconds = values.timeBlack * 60;
+    router.push(`/room/${roomId}?timeW=${timeWInSeconds}&timeB=${timeBInSeconds}&boardTheme=${values.boardTheme}`);
   };
 
   const handleJoinGame = () => {
@@ -92,15 +111,15 @@ export function HomePage() {
     }
   }
 
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isSubmittingProfile, setIsSubmittingProfile] = useState(false);
 
-  async function onSubmit(values: z.infer<typeof profileFormSchema>) {
-    setIsSubmitting(true);
+  async function onProfileSubmit(values: z.infer<typeof profileFormSchema>) {
+    setIsSubmittingProfile(true);
     const result = await getProfileFlairAction(values.description);
-    setIsSubmitting(false);
+    setIsSubmittingProfile(false);
     
     if (result.error) {
-      form.setError("description", { message: result.error });
+      profileForm.setError("description", { message: result.error });
       return;
     }
 
@@ -108,7 +127,7 @@ export function HomePage() {
       const newUserProfile: UserProfile = { ...values, flair: result.flair };
       localStorage.setItem("linkchess_user", JSON.stringify(newUserProfile));
       setUser(newUserProfile);
-      setIsModalOpen(false);
+      setIsProfileModalOpen(false);
       toast({
         title: "Profile Created!",
         description: `Welcome, ${newUserProfile.username}! You've been assigned the "${newUserProfile.flair}" flair.`,
@@ -122,7 +141,11 @@ export function HomePage() {
   
   return (
     <div className="flex min-h-screen flex-col items-center justify-center bg-background p-4">
-      <Dialog open={isModalOpen}>
+      <div className="absolute top-4 right-4">
+        <ThemeToggle />
+      </div>
+
+      <Dialog open={isProfileModalOpen}>
         <DialogContent className="sm:max-w-[425px]" onInteractOutside={(e) => e.preventDefault()}>
           <DialogHeader>
             <DialogTitle>Welcome to LinkChess</DialogTitle>
@@ -130,10 +153,10 @@ export function HomePage() {
               Create your profile to start playing. We'll use AI to assign you a flair based on your experience.
             </DialogDescription>
           </DialogHeader>
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+          <Form {...profileForm}>
+            <form onSubmit={profileForm.handleSubmit(onProfileSubmit)} className="space-y-4">
               <FormField
-                control={form.control}
+                control={profileForm.control}
                 name="username"
                 render={({ field }) => (
                   <FormItem>
@@ -146,7 +169,7 @@ export function HomePage() {
                 )}
               />
               <FormField
-                control={form.control}
+                control={profileForm.control}
                 name="description"
                 render={({ field }) => (
                   <FormItem>
@@ -164,8 +187,8 @@ export function HomePage() {
                   </FormItem>
                 )}
               />
-              <Button type="submit" disabled={isSubmitting} className="w-full">
-                {isSubmitting && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              <Button type="submit" disabled={isSubmittingProfile} className="w-full">
+                {isSubmittingProfile && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 Create Profile
               </Button>
             </form>
@@ -184,10 +207,66 @@ export function HomePage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <Button onClick={handleCreateGame} size="lg" className="w-full text-lg h-14 bg-accent hover:bg-accent/90 text-accent-foreground">
-            <Swords className="mr-2 h-6 w-6" />
-            Create New Game
-          </Button>
+          <Dialog>
+             <DialogTrigger asChild>
+                <Button size="lg" className="w-full text-lg h-14 bg-accent hover:bg-accent/90 text-accent-foreground">
+                    <Swords className="mr-2 h-6 w-6" />
+                    Create New Game
+                </Button>
+             </DialogTrigger>
+             <DialogContent className="sm:max-w-md">
+                 <DialogHeader>
+                     <DialogTitle>Create a New Game</DialogTitle>
+                     <DialogDescription>Configure the time controls and board theme for your game.</DialogDescription>
+                 </DialogHeader>
+                 <Form {...createGameForm}>
+                    <form onSubmit={createGameForm.handleSubmit(handleCreateGame)} className="space-y-6">
+                        <div>
+                            <h3 className="mb-2 text-lg font-medium">Time Control (Minutes)</h3>
+                            <div className="grid grid-cols-2 gap-4">
+                                <FormField control={createGameForm.control} name="timeWhite" render={({field}) => (
+                                    <FormItem>
+                                        <FormLabel>White's Time</FormLabel>
+                                        <FormControl><Input type="number" {...field} /></FormControl>
+                                        <FormMessage />
+                                    </FormItem>
+                                )}/>
+                                 <FormField control={createGameForm.control} name="timeBlack" render={({field}) => (
+                                    <FormItem>
+                                        <FormLabel>Black's Time</FormLabel>
+                                        <FormControl><Input type="number" {...field} /></FormControl>
+                                        <FormMessage />
+                                    </FormItem>
+                                )}/>
+                            </div>
+                        </div>
+                        <FormField control={createGameForm.control} name="boardTheme" render={({field}) => (
+                            <FormItem>
+                                <FormLabel>Board Theme</FormLabel>
+                                <Select onValueChange={field.onChange} defaultValue={field.value}>
+                                    <FormControl>
+                                        <SelectTrigger>
+                                            <SelectValue placeholder="Select a board theme" />
+                                        </SelectTrigger>
+                                    </FormControl>
+                                    <SelectContent>
+                                        {Object.entries(boardThemes).map(([key, theme]) => (
+                                            <SelectItem key={key} value={key}>{theme.name}</SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <FormMessage />
+                            </FormItem>
+                        )} />
+
+                        <Button type="submit" className="w-full">
+                            <Swords className="mr-2 h-5 w-5" /> Create Game
+                        </Button>
+                    </form>
+                 </Form>
+             </DialogContent>
+          </Dialog>
+
           <div className="relative">
             <div className="absolute inset-0 flex items-center">
               <span className="w-full border-t" />

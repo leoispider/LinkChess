@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Chess } from 'chess.js';
 import { Chessboard } from 'react-chessboard';
 import type { Piece, Square } from 'react-chessboard/dist/chessboard/types';
@@ -15,11 +15,13 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
-import { Crown, Flag, Handshake, Share2, Send, RotateCcw, User, Loader2 } from 'lucide-react';
+import { Crown, Flag, Handshake, Share2, Send, RotateCcw, User, Loader2, Settings, Eye } from 'lucide-react';
+import { boardThemes } from '@/lib/board-themes';
 
 interface Player {
   name: string;
   flair: string;
+  color: 'w' | 'b';
 }
 
 interface ChatMessage {
@@ -27,10 +29,8 @@ interface ChatMessage {
   message: string;
 }
 
-const GAME_TIME = 300; // 5 minutes in seconds
-
-function PlayerCard({ player, time, isActive }: { player: Player, time: number, isActive: boolean }) {
-  const progress = (time / GAME_TIME) * 100;
+function PlayerCard({ player, time, initialTime, isActive }: { player: Player, time: number, initialTime: number, isActive: boolean }) {
+  const progress = (time / initialTime) * 100;
   return (
     <div className={cn("flex items-center justify-between w-full max-w-lg px-2 transition-all", isActive ? "opacity-100" : "opacity-60")}>
       <div className="flex items-center gap-3">
@@ -53,36 +53,46 @@ function PlayerCard({ player, time, isActive }: { player: Player, time: number, 
   );
 }
 
-export function ChessRoom({ roomId }: { roomId: string }) {
+export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme }: { roomId: string, timeW: number, timeB: number, boardTheme: string }) {
   const { toast } = useToast();
   const [game, setGame] = useState(new Chess());
   const [fen, setFen] = useState(game.fen());
   const [user, setUser] = useState<Player | null>(null);
-  const [opponent, setOpponent] = useState<Player>({ name: "Opponent", flair: "N/A" });
-  const [timers, setTimers] = useState({ w: GAME_TIME, b: GAME_TIME });
+  const [opponent, setOpponent] = useState<Player>({ name: "Opponent", flair: "N/A", color: 'b' });
+  
+  const initialTimes = useMemo(() => ({ w: timeW, b: timeB }), [timeW, timeB]);
+  const [timers, setTimers] = useState(initialTimes);
+  
   const [isGameOver, setIsGameOver] = useState(false);
+  const [gameStarted, setGameStarted] = useState(false);
   const [boardWidth, setBoardWidth] = useState(320);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
+  const [showLegalMoves, setShowLegalMoves] = useState(true);
+  const [optionSquares, setOptionSquares] = useState({});
 
-  const boardTheme = {
-    dark: { backgroundColor: 'hsl(var(--primary))' },
-    light: { backgroundColor: 'hsl(var(--background))' },
-  };
-  
+  const boardTheme = boardThemes[initialBoardTheme] || boardThemes['default'];
+
   // Client-side effects
   useEffect(() => {
     const storedUser = localStorage.getItem("linkchess_user");
     if (storedUser) {
-      setUser(JSON.parse(storedUser));
+        const parsedUser = JSON.parse(storedUser);
+        // Simple logic: first player is white, second is black.
+        // In a real app, this would be negotiated.
+        setUser({ ...parsedUser, color: 'w' });
+        setOpponent({ name: "Opponent", flair: "Waiting...", color: 'b' });
     } else {
-        setUser({ name: "Player 1", flair: "Beginner" })
+        // Fallback for direct access
+        const fallbackUser = { name: "Player 1", flair: "Beginner", color: 'w' as 'w' | 'b' };
+        setUser(fallbackUser);
+        localStorage.setItem("linkchess_user", JSON.stringify(fallbackUser));
     }
 
     function handleResize() {
       const mainEl = document.querySelector('main');
       if (mainEl) {
-        const size = Math.min(mainEl.clientWidth * 0.95, mainEl.clientHeight * 0.7, 700);
+        const size = Math.min(mainEl.clientWidth * 0.95, mainEl.clientHeight * 0.8, 800);
         setBoardWidth(size);
       }
     }
@@ -92,8 +102,12 @@ export function ChessRoom({ roomId }: { roomId: string }) {
   }, []);
 
   useEffect(() => {
-    if (isGameOver) return;
+    if (isGameOver || !gameStarted) return;
+    
     const timer = setInterval(() => {
+      if (game.history().length === 0) return;
+      if (game.turn() === 'w' && game.history().length < 2) return;
+
       setTimers(prev => {
         const activePlayer = game.turn();
         if (prev[activePlayer] > 0) {
@@ -106,7 +120,7 @@ export function ChessRoom({ roomId }: { roomId: string }) {
       });
     }, 1000);
     return () => clearInterval(timer);
-  }, [fen, isGameOver, game, toast, user, opponent]);
+  }, [fen, isGameOver, game, toast, user, opponent, gameStarted]);
 
 
   const handleGameOver = useCallback(() => {
@@ -125,18 +139,56 @@ export function ChessRoom({ roomId }: { roomId: string }) {
 
   const makeMove = useCallback((move: string | { from: string; to: string; promotion?: string }) => {
     if(isGameOver) return null;
-    try {
-      const result = game.move(move);
-      if (result) {
-        setFen(game.fen());
-        if (game.isGameOver()) handleGameOver();
-        return result;
-      }
-    } catch (e) { return null; }
-    return null;
-  }, [game, isGameOver, handleGameOver]);
+    
+    const gameCopy = new Chess(game.fen());
+    const result = gameCopy.move(move);
+    if(result) {
+        setGame(gameCopy);
+        setFen(gameCopy.fen());
+        setOptionSquares({});
+        if (!gameStarted) setGameStarted(true);
+        if (gameCopy.isGameOver()) handleGameOver();
+    }
+    return result;
+  }, [game, isGameOver, handleGameOver, gameStarted]);
+  
+  function onPieceDragBegin(piece: Piece, sourceSquare: Square) {
+    if (game.turn() !== user?.color) return;
+    getMoveOptions(sourceSquare);
+  }
 
-  function onPieceDrop(sourceSquare: Square, targetSquare: Square) {
+  function getMoveOptions(square: Square) {
+    if (!showLegalMoves) return;
+    const moves = game.moves({
+      square,
+      verbose: true,
+    });
+    if (moves.length === 0) {
+      return;
+    }
+
+    const newSquares: any = {};
+    moves.map((move) => {
+      newSquares[move.to] = {
+        background:
+          game.get(move.to) && game.get(move.to).color !== game.get(square).color
+            ? 'radial-gradient(circle, rgba(0,0,0,.1) 85%, transparent 85%)'
+            : 'radial-gradient(circle, rgba(0,0,0,.1) 25%, transparent 25%)',
+        borderRadius: '50%',
+      };
+      return move;
+    });
+    newSquares[square] = {
+      background: 'rgba(255, 255, 0, 0.4)',
+    };
+    setOptionSquares(newSquares);
+  }
+
+
+  function onPieceDrop(sourceSquare: Square, targetSquare: Square, piece: Piece) {
+    if (game.turn() !== user?.color) return false;
+    if (piece.at(0) !== user?.color) return false;
+
     const move = makeMove({
       from: sourceSquare,
       to: targetSquare,
@@ -144,6 +196,30 @@ export function ChessRoom({ roomId }: { roomId: string }) {
     });
     return move !== null;
   }
+  
+  function onSquareClick(square: Square) {
+    if (game.turn() !== user?.color) return;
+
+    function resetFirstPromotingMove() {
+      setOptionSquares({});
+    }
+
+    // from square
+    if (!optionSquares[square]) {
+      getMoveOptions(square);
+    }
+    // to square
+    else {
+      const fromSquare = Object.keys(optionSquares).find(key => optionSquares[key]?.background.includes('rgba(255, 255, 0, 0.4)'));
+      if(fromSquare) {
+          const moveSuccessful = onPieceDrop(fromSquare as Square, square, game.get(fromSquare as Square) as Piece);
+          if(!moveSuccessful) {
+              resetFirstPromotingMove();
+          }
+      }
+    }
+  }
+
 
   const handleShare = () => {
     navigator.clipboard.writeText(window.location.href);
@@ -154,8 +230,9 @@ export function ChessRoom({ roomId }: { roomId: string }) {
     const newGame = new Chess();
     setGame(newGame);
     setFen(newGame.fen());
-    setTimers({ w: GAME_TIME, b: GAME_TIME });
+    setTimers(initialTimes);
     setIsGameOver(false);
+    setGameStarted(false);
     toast({ title: "Game Reset", description: "A new game has started." });
   }
 
@@ -170,8 +247,8 @@ export function ChessRoom({ roomId }: { roomId: string }) {
     return <div className="flex h-screen w-screen items-center justify-center"><Loader2 className="h-16 w-16 animate-spin text-primary" /></div>;
   }
 
-  const whitePlayer = user;
-  const blackPlayer = opponent;
+  const whitePlayer = user.color === 'w' ? user : opponent;
+  const blackPlayer = user.color === 'b' ? user : opponent;
 
   return (
     <div className="flex flex-col lg:flex-row min-h-screen bg-background text-foreground p-2 sm:p-4 gap-4">
@@ -186,19 +263,23 @@ export function ChessRoom({ roomId }: { roomId: string }) {
       </header>
       
       <main className="flex-grow flex flex-col items-center justify-center">
-        <PlayerCard player={blackPlayer} time={timers.b} isActive={game.turn() === 'b'} />
+        <PlayerCard player={blackPlayer} time={timers.b} initialTime={initialTimes.b} isActive={game.turn() === 'b'} />
         <div className="my-2 shadow-2xl rounded-lg overflow-hidden">
           <Chessboard
             position={fen}
             onPieceDrop={onPieceDrop}
+            onPieceDragBegin={onPieceDragBegin}
+            onSquareClick={onSquareClick}
             boardWidth={boardWidth}
+            boardOrientation={user.color === 'w' ? 'white' : 'black'}
+            customBoardStyle={{ borderRadius: '0.8rem' }}
+            customSquareStyles={{ ...optionSquares }}
             customDarkSquareStyle={boardTheme.dark}
             customLightSquareStyle={boardTheme.light}
-            customBoardStyle={{ borderRadius: '0.8rem' }}
             arePremovesAllowed={true}
           />
         </div>
-        <PlayerCard player={whitePlayer} time={timers.w} isActive={game.turn() === 'w'} />
+        <PlayerCard player={whitePlayer} time={timers.w} initialTime={initialTimes.w} isActive={game.turn() === 'w'} />
       </main>
 
       <aside className="w-full lg:w-96 flex-shrink-0">
@@ -210,10 +291,11 @@ export function ChessRoom({ roomId }: { roomId: string }) {
             </div>
           </CardHeader>
           <Tabs defaultValue="actions" className="flex-grow flex flex-col p-2">
-            <TabsList className="grid w-full grid-cols-3">
+            <TabsList className="grid w-full grid-cols-4">
               <TabsTrigger value="actions">Actions</TabsTrigger>
               <TabsTrigger value="moves">Moves</TabsTrigger>
               <TabsTrigger value="chat">Chat</TabsTrigger>
+              <TabsTrigger value="settings"><Settings /></TabsTrigger>
             </TabsList>
             <TabsContent value="actions" className="flex-grow mt-4 space-y-4">
                 <div className="grid grid-cols-2 gap-2">
@@ -232,7 +314,7 @@ export function ChessRoom({ roomId }: { roomId: string }) {
                 </div>
                 <Separator />
                 <div className="text-center p-4 bg-muted/50 rounded-lg">
-                    <p className="font-semibold text-lg">{GAME_TIME/60} + 0</p>
+                    <p className="font-semibold text-lg">{initialTimes.w / 60} + {initialTimes.b - initialTimes.w > 0 ? (initialTimes.b - initialTimes.w)/60 : 0 }</p>
                     <p className="text-sm text-muted-foreground">Blitz Game</p>
                 </div>
             </TabsContent>
@@ -270,6 +352,31 @@ export function ChessRoom({ roomId }: { roomId: string }) {
                     <Input value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Say something..." />
                     <Button type="submit"><Send className="h-4 w-4" /></Button>
               </form>
+            </TabsContent>
+            <TabsContent value="settings" className="flex-grow mt-4 space-y-4">
+                 <Card>
+                    <CardHeader>
+                        <CardTitle>Game Settings</CardTitle>
+                    </CardHeader>
+                    <CardContent className="space-y-4">
+                        <div className="flex items-center justify-between">
+                            <Label htmlFor="show-legal-moves" className="flex items-center gap-2">
+                                <Eye className="h-5 w-5" />
+                                Show Legal Moves
+                            </Label>
+                            <Input
+                                type="checkbox"
+                                id="show-legal-moves"
+                                checked={showLegalMoves}
+                                onChange={(e) => {
+                                    setShowLegalMoves(e.target.checked);
+                                    if (!e.target.checked) setOptionSquares({});
+                                }}
+                                className="h-5 w-5"
+                            />
+                        </div>
+                    </CardContent>
+                </Card>
             </TabsContent>
           </Tabs>
         </Card>
