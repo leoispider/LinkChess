@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from '@/components/ui/label';
 import { Progress } from "@/components/ui/progress";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
@@ -105,8 +106,8 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     if (isGameOver || !gameStarted) return;
     
     const timer = setInterval(() => {
-      if (game.history().length === 0) return;
-      if (game.turn() === 'w' && game.history().length < 2) return;
+      // Don't start timer until black has made a move.
+      if (game.history().length < 2) return;
 
       setTimers(prev => {
         const activePlayer = game.turn();
@@ -146,14 +147,14 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
         setGame(gameCopy);
         setFen(gameCopy.fen());
         setOptionSquares({});
-        if (!gameStarted) setGameStarted(true);
+        if (!gameStarted && gameCopy.history().length >= 1) setGameStarted(true);
         if (gameCopy.isGameOver()) handleGameOver();
     }
     return result;
   }, [game, isGameOver, handleGameOver, gameStarted]);
   
   function onPieceDragBegin(piece: Piece, sourceSquare: Square) {
-    if (game.turn() !== user?.color) return;
+    if (game.isGameOver() || game.turn() !== user?.color) return;
     getMoveOptions(sourceSquare);
   }
 
@@ -314,7 +315,7 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
                 </div>
                 <Separator />
                 <div className="text-center p-4 bg-muted/50 rounded-lg">
-                    <p className="font-semibold text-lg">{initialTimes.w / 60} + {initialTimes.b - initialTimes.w > 0 ? (initialTimes.b - initialTimes.w)/60 : 0 }</p>
+                    <p className="font-semibold text-lg">{initialTimes.w / 60} | {initialTimes.b / 60 }</p>
                     <p className="text-sm text-muted-foreground">Blitz Game</p>
                 </div>
             </TabsContent>
