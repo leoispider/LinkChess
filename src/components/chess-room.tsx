@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
@@ -22,7 +23,6 @@ import { boardThemes } from '@/lib/board-themes';
 interface Player {
   name: string;
   flair: string;
-  color: 'w' | 'b';
 }
 
 interface ChatMessage {
@@ -58,34 +58,36 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
   const { toast } = useToast();
   const [game, setGame] = useState(new Chess());
   const [fen, setFen] = useState(game.fen());
-  const [user, setUser] = useState<Player | null>(null);
-  const [opponent, setOpponent] = useState<Player>({ name: "Opponent", flair: "N/A", color: 'b' });
+  const [user, setUser] = useState<{name: string, flair: string} | null>(null);
+  const [opponent, setOpponent] = useState<Player>({ name: "Opponent", flair: "N/A" });
   
   const initialTimes = useMemo(() => ({ w: timeW, b: timeB }), [timeW, timeB]);
   const [timers, setTimers] = useState(initialTimes);
   
   const [isGameOver, setIsGameOver] = useState(false);
+  const [gameStatus, setGameStatus] = useState("Game has not started yet.");
   const [gameStarted, setGameStarted] = useState(false);
   const [boardWidth, setBoardWidth] = useState(320);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState("");
   const [showLegalMoves, setShowLegalMoves] = useState(true);
   const [optionSquares, setOptionSquares] = useState({});
+  const [currentPlayer, setCurrentPlayer] = useState<'user' | 'opponent'>('user');
 
   const boardTheme = boardThemes[initialBoardTheme] || boardThemes['default'];
 
+  // This determines which player is white and which is black
+  const userColor = useMemo(() => currentPlayer === 'user' ? 'w' : 'b', [currentPlayer]);
+  
   // Client-side effects
   useEffect(() => {
     const storedUser = localStorage.getItem("linkchess_user");
     if (storedUser) {
         const parsedUser = JSON.parse(storedUser);
-        // Simple logic: first player is white, second is black.
-        // In a real app, this would be negotiated.
-        setUser({ ...parsedUser, color: 'w' });
-        setOpponent({ name: "Opponent", flair: "Waiting...", color: 'b' });
+        setUser(parsedUser);
+        setOpponent({ name: "Opponent", flair: "Waiting..." });
     } else {
-        // Fallback for direct access
-        const fallbackUser = { name: "Player 1", flair: "Beginner", color: 'w' as 'w' | 'b' };
+        const fallbackUser = { name: "Player 1", flair: "Beginner" };
         setUser(fallbackUser);
         localStorage.setItem("linkchess_user", JSON.stringify(fallbackUser));
     }
@@ -93,8 +95,10 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     function handleResize() {
       const mainEl = document.querySelector('main');
       if (mainEl) {
-        const size = Math.min(mainEl.clientWidth * 0.95, mainEl.clientHeight * 0.8, 800);
-        setBoardWidth(size);
+        const availableWidth = mainEl.clientWidth;
+        const availableHeight = window.innerHeight - 300; // Account for player cards and other UI
+        const size = Math.min(availableWidth * 0.95, availableHeight, 800);
+        setBoardWidth(size > 0 ? size : 320);
       }
     }
     handleResize();
@@ -106,16 +110,16 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     if (isGameOver || !gameStarted) return;
     
     const timer = setInterval(() => {
-      // Don't start timer until black has made a move.
-      if (game.history().length < 2) return;
-
       setTimers(prev => {
         const activePlayer = game.turn();
         if (prev[activePlayer] > 0) {
           return { ...prev, [activePlayer]: prev[activePlayer] - 1 };
         } else {
           setIsGameOver(true);
-          toast({ title: "Time's up!", description: `${activePlayer === 'w' ? opponent.name : user?.name} wins on time.`});
+          const winner = game.turn() === 'w' ? opponent.name : user?.name;
+          const status = `${winner} wins on time.`;
+          setGameStatus(status);
+          toast({ title: "Time's up!", description: status});
           return prev;
         }
       });
@@ -125,16 +129,17 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
 
 
   const handleGameOver = useCallback(() => {
-    let message = "Game Over";
+    let status = "Game Over";
     if (game.isCheckmate()) {
         const winner = game.turn() === 'w' ? opponent.name : user?.name;
-        message = `Checkmate! ${winner} wins.`;
+        status = `Checkmate! ${winner} wins.`;
     } else if (game.isDraw()) {
-        message = "Draw!";
+        status = "Draw!";
     } else if (game.isStalemate()) {
-        message = "Stalemate!";
+        status = "Stalemate!";
     }
-    toast({ title: "Game Over", description: message });
+    setGameStatus(status);
+    toast({ title: "Game Over", description: status });
     setIsGameOver(true);
   }, [game, toast, user, opponent]);
 
@@ -147,14 +152,17 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
         setGame(gameCopy);
         setFen(gameCopy.fen());
         setOptionSquares({});
-        if (!gameStarted && gameCopy.history().length >= 1) setGameStarted(true);
+        if (!gameStarted && gameCopy.history().length >= 2) {
+          setGameStarted(true);
+          setGameStatus("Game in progress...");
+        }
         if (gameCopy.isGameOver()) handleGameOver();
     }
     return result;
   }, [game, isGameOver, handleGameOver, gameStarted]);
   
   function onPieceDragBegin(piece: Piece, sourceSquare: Square) {
-    if (game.isGameOver() || game.turn() !== user?.color) return;
+    if (game.isGameOver() || game.turn() !== userColor) return;
     getMoveOptions(sourceSquare);
   }
 
@@ -187,19 +195,22 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
 
 
   function onPieceDrop(sourceSquare: Square, targetSquare: Square, piece: Piece) {
-    if (game.turn() !== user?.color) return false;
-    if (piece.at(0) !== user?.color) return false;
+    if (game.turn() !== userColor) return false;
+    if (piece.at(0) !== userColor) return false;
 
     const move = makeMove({
       from: sourceSquare,
       to: targetSquare,
-      promotion: 'q',
+      promotion: 'q', // Always promote to queen for simplicity
     });
+
+    if(move) setCurrentPlayer(currentPlayer === 'user' ? 'opponent' : 'user');
+
     return move !== null;
   }
   
   function onSquareClick(square: Square) {
-    if (game.turn() !== user?.color) return;
+    if (game.turn() !== userColor) return;
 
     function resetFirstPromotingMove() {
       setOptionSquares({});
@@ -221,7 +232,6 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     }
   }
 
-
   const handleShare = () => {
     navigator.clipboard.writeText(window.location.href);
     toast({ title: "Link Copied!", description: "Game link is ready to be shared." });
@@ -234,12 +244,32 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     setTimers(initialTimes);
     setIsGameOver(false);
     setGameStarted(false);
+    setGameStatus("A new game has started. White to move.");
+    setCurrentPlayer('user');
     toast({ title: "Game Reset", description: "A new game has started." });
+  }
+
+  const handleResign = () => {
+    if (isGameOver) return;
+    setIsGameOver(true);
+    const winner = userColor === 'w' ? opponent.name : user?.name;
+    const status = `${user?.name} resigned. ${winner} wins.`;
+    setGameStatus(status);
+    toast({ title: "You resigned!", description: "Better luck next time." });
+  }
+
+  const handleDraw = () => {
+    if (isGameOver) return;
+    setIsGameOver(true);
+    const status = "Game drawn by agreement.";
+    setGameStatus(status);
+    toast({ title: "Draw", description: status });
   }
 
   const handleSendChat = () => {
     if (chatInput.trim() && user) {
-        setChatMessages([...chatMessages, {sender: user.name, message: chatInput}]);
+        const sender = currentPlayer === 'user' ? user.name : opponent.name;
+        setChatMessages(prev => [...prev, {sender: sender, message: chatInput}]);
         setChatInput("");
     }
   }
@@ -248,8 +278,8 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     return <div className="flex h-screen w-screen items-center justify-center"><Loader2 className="h-16 w-16 animate-spin text-primary" /></div>;
   }
 
-  const whitePlayer = user.color === 'w' ? user : opponent;
-  const blackPlayer = user.color === 'b' ? user : opponent;
+  const whitePlayer = userColor === 'w' ? (user as Player) : opponent;
+  const blackPlayer = userColor === 'b' ? (user as Player) : opponent;
 
   return (
     <div className="flex flex-col lg:flex-row min-h-screen bg-background text-foreground p-2 sm:p-4 gap-4">
@@ -272,7 +302,7 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
             onPieceDragBegin={onPieceDragBegin}
             onSquareClick={onSquareClick}
             boardWidth={boardWidth}
-            boardOrientation={user.color === 'w' ? 'white' : 'black'}
+            boardOrientation={userColor === 'w' ? 'white' : 'black'}
             customBoardStyle={{ borderRadius: '0.8rem' }}
             customSquareStyles={{ ...optionSquares }}
             customDarkSquareStyle={boardTheme.dark}
@@ -300,13 +330,13 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
             </TabsList>
             <TabsContent value="actions" className="flex-grow mt-4 space-y-4">
                 <div className="grid grid-cols-2 gap-2">
-                    <Button variant="secondary" onClick={() => toast({title: "Draw offered!", description:"Waiting for opponent..."})}>
+                    <Button variant="secondary" onClick={handleDraw}>
                         <Handshake className="mr-2 h-4 w-4" /> Offer Draw
                     </Button>
                     <Button variant="secondary" onClick={handleReset}>
                         <RotateCcw className="mr-2 h-4 w-4" /> Rematch
                     </Button>
-                    <Button variant="destructive" onClick={() => toast({title: "You resigned!", description: "Better luck next time."})}>
+                    <Button variant="destructive" onClick={handleResign}>
                         <Flag className="mr-2 h-4 w-4" /> Resign
                     </Button>
                     <Button variant="secondary" onClick={handleShare}>
@@ -315,8 +345,8 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
                 </div>
                 <Separator />
                 <div className="text-center p-4 bg-muted/50 rounded-lg">
-                    <p className="font-semibold text-lg">{initialTimes.w / 60} | {initialTimes.b / 60 }</p>
-                    <p className="text-sm text-muted-foreground">Blitz Game</p>
+                    <p className="font-semibold text-lg">{gameStatus}</p>
+                    <p className="text-sm text-muted-foreground">{initialTimes.w / 60} min | {initialTimes.b / 60 } min Game</p>
                 </div>
             </TabsContent>
             <TabsContent value="moves" className="flex-grow mt-2">
@@ -342,9 +372,9 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
                 <div className="space-y-4 p-2">
                     {chatMessages.length === 0 && <p className="text-muted-foreground text-center p-4">Start a conversation!</p>}
                     {chatMessages.map((msg, i) => (
-                        <div key={i} className="flex flex-col items-start">
+                        <div key={i} className={cn("flex flex-col", msg.sender === user?.name ? "items-end" : "items-start")}>
                             <span className="text-xs font-bold text-muted-foreground">{msg.sender}</span>
-                            <p className="text-sm bg-muted/50 p-2 rounded-md max-w-full break-words">{msg.message}</p>
+                            <p className={cn("text-sm p-2 rounded-md max-w-full break-words", msg.sender === user?.name ? "bg-primary text-primary-foreground" : "bg-muted")}>{msg.message}</p>
                         </div>
                     ))}
                 </div>
@@ -385,3 +415,4 @@ export function ChessRoom({ roomId, timeW, timeB, boardTheme: initialBoardTheme 
     </div>
   );
 }
+
